@@ -76,6 +76,8 @@
   .hi-line{fill:none;stroke:var(--gold);stroke-width:3.4;stroke-opacity:.9;vector-effect:non-scaling-stroke}
   .hi-arc{fill:none;stroke:var(--gold);stroke-width:3.4;vector-effect:non-scaling-stroke}
   .hi-dot{fill:var(--gold)}
+  .lam-leg{fill:none;stroke:#ff1f4b;stroke-width:3.2;stroke-opacity:.95;stroke-linecap:round;vector-effect:non-scaling-stroke}
+  .lam-x{fill:#fff;stroke:#ff1f4b;stroke-width:2.2;vector-effect:non-scaling-stroke}
   .hi-ring{fill:none;stroke:var(--gold);stroke-width:1.6;stroke-dasharray:4 3;vector-effect:non-scaling-stroke}
   .hi-face{fill:var(--gold);fill-opacity:.38;stroke:var(--gold);stroke-width:1.6;vector-effect:non-scaling-stroke}
   .bindu{fill:var(--gold)}
@@ -3256,7 +3258,7 @@ let beyondArcs = null;
    glow sets live in 'glow' and its washes in 'fills', so a highlight or a
    number placed earlier disappears under them. 'hit' is last of all: it is
    invisible and exists only to catch the mouse.                         */
-for (const g of ['disc', 'fills', 'deco', 'circle', 'frame', 'beyond', 'chords', 'meet', 'glow', 'tris', 'bloom', 'centre', 'nodes', 'hi', 'labels', 'hit'])
+for (const g of ['disc', 'fills', 'deco', 'circle', 'frame', 'beyond', 'chords', 'meet', 'glow', 'tris', 'bloom', 'centre', 'nodes', 'hi', 'lam', 'labels', 'hit'])
   G[g] = el('g', fig, { class: 'g-' + g });
 
 /* the two frosted washes live in the defs, outside the groups the figure
@@ -6034,8 +6036,91 @@ const ARCX_TEXT = {
 };
 
 
+/* LEGS OF ONE FAMILY THAT CROSS
+   -----------------------------
+   A straight yantra is laminar when no leg of a triangle crosses a leg of
+   another triangle of the same family: upward with upward, downward with
+   downward. Any two legs that do are drawn over the figure in red, with the
+   point where they cross marked, for as long as they cross. The legs are
+   read off the figure as drawn, so this holds for whatever straight figure
+   is loaded. Legs that merely touch at a node are not marked: each must
+   have both ends strictly on opposite sides of the other, by more than
+   LAM_TOL of the radius.                                    */
+const LAM_TOL = 1e-7;
+let LAMX = [];
+function lamLegs() {
+  const out = [];
+  if (!STRAIGHT || !P || !TRI) return out;
+  for (const n of TRI_NAMES) {
+    if (!/^[UD]/.test(n)) continue;
+    for (const kind of ['right', 'left']) {
+      const nd = TRI[n][kind];
+      if (!nd || nd.length < 2 || !P[nd[0]] || !P[nd[nd.length - 1]]) continue;
+      out.push({ tri: n, f: n[0], kind, a: P[nd[0]], b: P[nd[nd.length - 1]] });
+    }
+  }
+  return out;
+}
+function lamCrossings() {
+  const L = lamLegs(), X = [];
+  const cr = (o, p, q) => (p[0] - o[0]) * (q[1] - o[1]) - (p[1] - o[1]) * (q[0] - o[0]);
+  for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) {
+    const s = L[i], t = L[j];
+    if (s.f !== t.f || s.tri === t.tri) continue;
+    const ls = Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]);
+    const lt = Math.hypot(t.b[0] - t.a[0], t.b[1] - t.a[1]);
+    if (!(ls > 1e-12 && lt > 1e-12)) continue;
+    const d1 = cr(s.a, s.b, t.a) / ls, d2 = cr(s.a, s.b, t.b) / ls;
+    const d3 = cr(t.a, t.b, s.a) / lt, d4 = cr(t.a, t.b, s.b) / lt;
+    if (!(d1 * d2 < 0 && d3 * d4 < 0)) continue;
+    if (Math.min(Math.abs(d1), Math.abs(d2), Math.abs(d3), Math.abs(d4)) < LAM_TOL) continue;
+    const u = d1 / (d1 - d2);
+    X.push({ s, t, at: [t.a[0] + u * (t.b[0] - t.a[0]), t.a[1] + u * (t.b[1] - t.a[1])] });
+  }
+  return X;
+}
+function lamDraw() {
+  const g = G.lam;
+  if (!g) return;
+  let X = [];
+  try { X = lamCrossings(); } catch (e) { X = []; }
+  LAMX = X;
+  if (g.firstChild) g.textContent = '';
+  if (!X.length) return;
+  const pt = q => q[0].toFixed(5) + ' ' + (-q[1]).toFixed(5);
+  const seen = new Set();
+  for (const c of X) for (const s of [c.s, c.t]) {
+    const k = s.tri + '.' + s.kind;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    el('path', g, { class: 'lam-leg', d: 'M' + pt(s.a) + 'L' + pt(s.b) });
+  }
+  for (const c of X)
+    el('circle', g, { class: 'lam-x', cx: c.at[0].toFixed(5), cy: (-c.at[1]).toFixed(5), r: 0.017 });
+}
+/* the same, for the readout: each pair once, its mirror image left out */
+function lamText() {
+  let X = [];
+  try { X = lamCrossings(); } catch (e) { return ''; }
+  const pairs = new Map();
+  for (const c of X) {
+    const k = [c.s.tri, c.t.tri].sort().join(' × ');
+    if (!pairs.has(k) && c.at[0] >= -1e-12) pairs.set(k, c.at);
+  }
+  for (const c of X) {
+    const k = [c.s.tri, c.t.tri].sort().join(' × ');
+    if (!pairs.has(k)) pairs.set(k, [-c.at[0], c.at[1]]);
+  }
+  let s = '\nlegs of one family crossing (marked in red)\n';
+  if (!pairs.size) return s + '  none — laminar  ✓\n';
+  for (const [k, q] of pairs)
+    s += '  ' + k.padEnd(10) + 'at x ±' + Math.abs(q[0]).toFixed(4)
+       + ', y ' + (q[1] >= 0 ? ' ' : '') + q[1].toFixed(4) + '\n';
+  return s;
+}
 function drawFigure() {
   applyField();
+  lamDraw();
   /* the arc figure's two new sides */
   if (arcxPaths && ARCEXT2()) {
     const S = arcx2Sides();
@@ -7420,7 +7505,8 @@ function setDataset(key, ds) {
   /* the straight figure's held conditions belong to it; carried to another
      figure they are state with no switch to see or clear it          */
   if (!(DATASET && DATASET.construct === 'exact') && typeof XHOLD !== 'undefined') {
-    XHOLD.centred = false; XHOLD.equi = false; XHOLD.rim = false;
+    XHOLD.centred = false; XHOLD.equi = false;
+    for (const key in RIM_TRI) XHOLD[key] = false;
     if (typeof XRANGE !== 'undefined') XRANGE = null;
   }
   RING_N = (DATASET && DATASET.ring) ? DATASET.ring : 1;
@@ -9413,24 +9499,28 @@ let XLINE_ON = null;
    than weighted against everything else, and the criterion that merely asks
    for it is taken off the panel while its switch is on: asking for
    something already held is a dial that cannot move.                  */
-const XHOLD = { centred: false, equi: false, rim: false };
+const XHOLD = { centred: false, equi: false, rim: false, rimU3: false };
+/* the outer base corners that can be held on the circle, by switch */
+const RIM_TRI = { rim: 'D3', rimU3: 'U3' };
 
-/* D3's base corners on the enclosing circle. t1, t3, t7 and t9 already have
-   corners there by construction; D3's are free, and asking for them costs
-   one parameter. Read straight off the figure rather than through the
-   solver - it is a radius, not a face.                                  */
-function rimResid(pp) {
+/* A triangle's base corners on the enclosing circle. D1 and U1 (t3 and t7)
+   have theirs there by construction, with their apexes at the ends of the
+   diameter; those of D3 and U3 are free, and asking for one pair costs one
+   parameter. Read straight off the figure rather than through the solver -
+   it is a radius, not a face.                                           */
+function rimResid(pp, t) {
   const T = exactFigure(pp[0], pp[1], pp[2], pp[3]);
   if (!T) return null;
-  return Math.hypot(T.D3.right[0], T.D3.right[1]) - 1;
+  const c = T[t || 'D3'].right;
+  return Math.hypot(c[0], c[1]) - 1;
 }
 
 /* the residuals of whatever is being held, at parameters pp */
 function xholdRes(pp) {
   const keep = EXACTP.slice();
   const out = [];
-  if (XHOLD.rim) {
-    const r = rimResid(pp);
+  for (const key in RIM_TRI) if (XHOLD[key]) {
+    const r = rimResid(pp, RIM_TRI[key]);
     if (r === null) return null;
     out.push(3 * r);
   }
@@ -9460,7 +9550,9 @@ function xholdRes(pp) {
    `centred` + `equi` + `rim` as four conditions on four parameters when it
    is three, with one still free.                                       */
 function xholdCount() {
-  return (XHOLD.rim ? 1 : 0)
+  let rims = 0;
+  for (const key in RIM_TRI) if (XHOLD[key]) rims++;
+  return rims
        + (XLINE_ON ? 1 : 0) + (XHOLD.centred ? 1 : 0) + (XHOLD.equi ? 1 : 0);
 }
 
@@ -10031,12 +10123,10 @@ function buildExactPanel() {
     equi: ['innermost triangle equilateral',
       'hold the three sides of the innermost triangle equal: one equation, '
       + 'since by mirror symmetry two of them are always equal'],
-    rim: ['D3 touches the rim',
-      'hold the base corners of D3 on the enclosing circle. t1, t3, t7 and t9 '
-      + 'have corners there by construction; holding those of D3 as well uses '
-      + 'one parameter']
+    rim: ['D3 touches the rim', 'hold the base corners of D3 on the enclosing circle. D1 and U1 have their corners there by construction; those of D3 and U3 are free, and holding one pair uses one parameter'],
+    rimU3: ['U3 touches the rim', 'hold the base corners of U3 on the enclosing circle. D1 and U1 have their corners there by construction; those of D3 and U3 are free, and holding one pair uses one parameter']
   };
-  for (const [key, label, title] of ['centred', 'equi', 'rim']
+  for (const [key, label, title] of ['centred', 'equi', 'rim', 'rimU3']
                                     .map(k => [k, HOLDS[k][0], HOLDS[k][1]])) {
     const b = hel('button', tog, { title });
     b.textContent = label;
@@ -10236,9 +10326,15 @@ function exactReadout() {
        + (r === null ? '   -   ' : fmtSigned(r))
        + (XLINE_ON === which ? '   held' : '') + '\n';
   }
-  { const rr = rimResid(EXACTP);
-    if (rr !== null) s += '\n  D3 corner on the rim, r − 1  ' + fmtSigned(rr)
-                        + (XHOLD.rim ? '   held' : '') + '\n'; }
+  { let first = true;
+    for (const key in RIM_TRI) {
+      const rr = rimResid(EXACTP, RIM_TRI[key]);
+      if (rr === null) continue;
+      if (first) { s += '\nthe outer base corners, r \u2212 1\n'; first = false; }
+      s += '  ' + RIM_TRI[key] + ' corner on the rim  ' + fmtSigned(rr)
+         + (XHOLD[key] ? '   held' : '') + '\n';
+    } }
+  s += lamText();
   s += '\n* exactly 36/60/72/108°   + within 3°';
   if (CAR) s += '\nthe parabola step, as one circle (Carlyle)\n'
     + '  x\u00b2 + px + q  with  p ' + CAR.p.toFixed(6) + '   q ' + CAR.q.toFixed(6) + '\n'
@@ -12296,6 +12392,27 @@ const FIGURE_EXTRA = {
            -0.462102836106, -0.0315517011377],
     weights: { centre: 1, equi: 0.4, compact: 0.03, coax: 0.87, congru: 0.47 },
     kfloor: 0
+  }],
+  arcsfree: [{
+    n: "Good continuation",
+    t: "the most regular figure found on this construction: the cells of each ring, the triangles on the axis and neighbouring lines changing as evenly as possible from one to the next, the ends of the two largest bases kept apart on the rim, and the innermost triangle as large against the ring around it, and as wide, as on the Default. Innermost triangle centred, no side bowing inward. The nodes lie up to 0.061 from those of the Default",
+    seed: [-0.266025745111187, 0.86275455635698, -0.325769339382936, -0.0682035344197285, 0.955693826289056, 0.239882792918661, 0.113601366535595, 0.498239777399109, 0.7665442860242, 0.337198374770728, 0.248482571758369, -0.86396777176877, -0.579226386464977, -0.196386559525898, 0.206901310295435, -0.22328046699774, -0.489954743474579, -0.0158028581496937],
+    get weights() { return FIGURE_DEFAULT.arcsfree.weights; },
+    kfloor: 0
+  }],
+  arcx2: [{
+    n: "Good continuation",
+    t: "the most regular figure found on this construction: the cells of each ring, the triangles on the axis and neighbouring lines changing as evenly as possible from one to the next, the ends of the two largest bases kept apart on the rim, and the innermost triangle as large against the ring around it, and as wide, as on the Default of Arcs \u2014 no rings held. Innermost triangle centred, no side bowing inward. The nodes lie up to 0.277 from those of the Default",
+    seed: [0.374033600880247, 0.0775575793823725, 0.183855473189909, -0.193354987088383, 0.208777825553018, 0.0989612263005017, 0.495557574751962, -0.164610471252253, -0.607262766024333, 0.126083136018777, 0.251072231536367, -0.760584951788947, 0.631058898167477, -0.289645191639386, 0.148391015501014, 0.436045435820623, 0.213261498936492, -0.750104241613806, 0.642802209791567, -0.499769664604595, 0.884930738417189, 0.343100370354943],
+    get weights() { return FIGURE_DEFAULT.arcx2.weights; },
+    kfloor: 0
+  }],
+  arcx3: [{
+    n: "Good continuation",
+    t: "the most regular figure found on this construction: the cells of each ring, the triangles on the axis and neighbouring lines changing as evenly as possible from one to the next, the ends of the two largest bases kept apart on the rim, and the innermost triangle as large against the ring around it, and as wide, as on the Default of Arcs \u2014 no rings held. Innermost triangle centred, no side bowing inward. The nodes lie up to 0.190 from those of the Default",
+    seed: [0.367206095047588, 0.0810736294047006, 0.278484972416513, -0.0575082542341046, -0.421677371534538, 0.510590592822506, 0.179864887831691, 0.135449526946324, 0.244386829550414, 0.386350456979468, -0.379534557710492, 0.16790176025292, -0.642373881047402, -0.895217533534917, 0.687309168562593, 0.699276483363897, -0.501051814861026, 0.90538413855045, 0.789202592157309, -0.790884503881886],
+    get weights() { return FIGURE_DEFAULT.arcx3.weights; },
+    kfloor: 0
   }]
 };
 
@@ -13407,6 +13524,8 @@ function pageColour() {
    of blurred light has nothing to gain from staying vector.          */
 function liveSVG(px) {
   const clone = fig.cloneNode(true);
+  /* the red marks of crossing legs are a reading, not part of the figure */
+  for (const e of clone.querySelectorAll('.g-lam')) e.remove();
   clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
   /* The live node has no width or height - CSS sizes it. Serialised without
      them the file has no intrinsic size, and a browser asked to draw it
